@@ -1,0 +1,13 @@
+node_modules
+dist
+tmp
+.nx
+.git
+.github
+.vscode
+coverage
+.env
+.env.*
+!.env.example
+*firebase-adminsdk*.json
+README.md
