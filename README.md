@@ -1,96 +1,217 @@
-# MyOrg
+# MyOrg — Fullstack Monorepo (Nx + React + NestJS + Prisma + PostgreSQL + OAuth 2.0 / OIDC + JWT)
 
-<a alt="Nx logo" href="https://nx.dev" target="_blank" rel="noreferrer"><img src="https://raw.githubusercontent.com/nrwl/nx/master/images/nx-logo.png" width="45"></a>
+Fullstack application built inside an **Nx Monorepo**, orchestrated with **Docker Compose** (React Frontend, NestJS Backend, Standalone Prisma Image, isolated PostgreSQL), authenticating users via **OAuth 2.0 / OIDC Authorization Code Flow** combined with **Internal JWT Access & Refresh Tokens**.
 
-✨ Your new, shiny [Nx workspace](https://nx.dev) is ready ✨.
+---
 
-[Learn more about this workspace setup and its capabilities](https://nx.dev/getting-started/intro#learn-nx?utm_source=nx_project&amp;utm_medium=readme&amp;utm_campaign=nx_projects) or run `npx nx graph` to visually explore what was created. Now, let's get you up to speed!
+## 1. Tech Stack
 
-## Run tasks
+| Layer | Technology |
+| --- | --- |
+| Monorepo | Nx 24 |
+| Frontend | React 19, Vite 8, TypeScript, React Router |
+| Backend | NestJS 12, TypeScript, `jsonwebtoken`, Swagger, `class-validator` |
+| ORM / Database | Prisma ORM 6 / PostgreSQL 16 |
+| Authentication | OAuth 2.0 / OIDC (Google) + Internal JWT (Access Token + Rotating Refresh Token) |
+| Infrastructure | Docker (Multi-stage builds) & Docker Compose (`db_network` internal + `app_network`) |
 
-To run tasks with Nx use:
+---
 
-```sh
-npx nx <target> <project-name>
+## 2. System Architecture
+
+```mermaid
+flowchart TB
+  Browser["Browser / Front-End SPA"]
+  OAuth["OAuth 2.0 / OIDC Server\n(Google)"]
+
+  subgraph AppNet["Docker Bridge: app_network"]
+    FE["React Frontend (Nginx)\napps/frontend | :3000 -> :80"]
+    BE["NestJS Backend\nCallback API + Auth API + Users API\napps/backend | :3001"]
+  end
+
+  subgraph DbNet["Docker Internal Network: db_network (internal: true)"]
+    PG[("PostgreSQL 16\n:5432 internal only\nVolume: postgres_data")]
+    PRISMA["Prisma Tooling Image\nprisma-migrate / seed / studio"]
+  end
+
+  Browser -->|HTTP :3000| FE
+  Browser -->|1. Redirect Login| OAuth
+  OAuth -->|2. Auth Code -> /api/oauth/callback| BE
+  BE -->|3-4. Exchange Code & 7-8. Verify Tokens / UserInfo| OAuth
+  Browser -->|6. POST /api/auth/oauth/login & JWT API calls :3001/api| BE
+  BE -->|9-10. Prisma ORM| PG
+  PRISMA -->|Migrate / Seed / Studio| PG
 ```
 
-For example:
+---
 
-```sh
-npx nx build myproject
+## 3. Database ERD
+
+```mermaid
+erDiagram
+  USERS {
+    string id PK "cuid()"
+    string provider "e.g. google"
+    string provider_id "Provider sub / ID"
+    string email UK "Unique email"
+    string display_name "Nullable"
+    string avatar_url "Nullable"
+    string cover_url "Nullable"
+    UserRole role "USER | ADMIN"
+    boolean is_active "Default true"
+    datetime last_login_at "Nullable"
+    datetime created_at "Indexed"
+    datetime updated_at
+  }
+
+  REFRESH_TOKENS {
+    string id PK "cuid()"
+    string user_id FK "References users.id (CASCADE)"
+    string token_hash UK "SHA-256 hash of Refresh JWT"
+    datetime expires_at
+    datetime revoked_at "Nullable"
+    datetime created_at
+  }
+
+  AUDIT_LOGS {
+    string id PK "cuid()"
+    string user_id FK "References users.id (CASCADE)"
+    string action "LOGIN | REFRESH | PROFILE_UPDATE | LOGOUT"
+    datetime created_at "Composite index (user_id, created_at)"
+  }
+
+  USERS ||--o{ REFRESH_TOKENS : "has many"
+  USERS ||--o{ AUDIT_LOGS : "has many"
 ```
 
-These targets are either [inferred automatically](https://nx.dev/concepts/inferred-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects) or defined in the `project.json` or `package.json` files.
+---
 
-[More about running tasks in the docs &raquo;](https://nx.dev/features/run-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
+## 4. 11-Step OAuth 2.0 / OIDC + Internal JWT Sequence Diagram
 
-## Add new projects
+```mermaid
+sequenceDiagram
+  actor User
+  participant FE as Front-End (React)
+  participant OAuth as OAuth Server (Google)
+  participant CB as BE Callback API (/api/oauth/callback)
+  participant Auth as BE Auth API (/api/auth/oauth/login)
+  participant DB as PostgreSQL (Prisma)
 
-While you could add new projects to your workspace manually, you might want to leverage [Nx plugins](https://nx.dev/concepts/nx-plugins?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects) and their [code generation](https://nx.dev/features/generate-code?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects) feature.
+  User->>FE: Click "Continue with Google"
+  FE->>OAuth: 1. Redirect Login (client_id, redirect_uri, scope, response_type=code, state)
+  OAuth-->>CB: 2. Redirect with Authorization Code (?code=...&state=...)
+  CB->>OAuth: 3. POST /token (code, client_id, client_secret, redirect_uri)
+  OAuth-->>CB: 4. Return OAuth access_token + id_token
+  CB-->>FE: 5. 302 Redirect to /auth/callback#access_token=...&id_token=...&state=...
+  Note over FE: FE reads hash & immediately clears URL via history.replaceState
+  FE->>Auth: 6. POST /api/auth/oauth/login { accessToken, idToken }
+  Auth->>OAuth: 7. Verify id_token (/tokeninfo) + fetch UserInfo (/userinfo)
+  OAuth-->>Auth: 8. Return verified User Info (sub, email, name, picture)
+  Auth->>DB: 9. $transaction: find or create User + AuditLog(LOGIN)
+  DB-->>Auth: 10. Return internal User detail
+  Auth->>DB: Store SHA-256 hash of internal Refresh Token
+  Auth-->>FE: 11. Return { user, isNewUser, tokens: { accessToken, refreshToken } }
 
-To install a new plugin you can use the `nx add` command. Here's an example of adding the React plugin:
-```sh
-npx nx add @nx/react
+  Note over FE,Auth: Subsequent API requests & silent token rotation
+  FE->>Auth: GET /api/auth/me (Authorization: Bearer internalAccessToken)
+  alt Access token expired (401)
+    FE->>Auth: POST /api/auth/refresh { refreshToken }
+    Auth->>DB: Rotate RefreshToken hash atomically
+    Auth-->>FE: Fresh { accessToken, refreshToken }
+  end
 ```
 
-Use the plugin's generator to create new projects. For example, to create a new React app or library:
+---
 
-```sh
-# Generate an app
-npx nx g @nx/react:app demo
+## 5. Project Structure & Boundaries
 
-# Generate a library
-npx nx g @nx/react:lib some-lib
+```text
+my-org/
+├── apps/
+│   ├── frontend/          # scope:frontend (React SPA, OAuth redirect + /auth/callback + JWT auto-refresh)
+│   └── backend/           # scope:backend  (NestJS Callback API, Auth API, Users API, Health, Swagger)
+├── libs/
+│   ├── shared-types/      # scope:shared   (Shared TS interfaces for AuthUser, AuthTokens, DTO payloads)
+│   ├── shared-utils/      # scope:shared   (Shared validation/format helpers)
+│   ├── auth/              # scope:backend  (OAuthProviderService, JwtTokenService, JwtAuthGuard, ActiveUserGuard, RolesGuard)
+│   └── database/          # scope:backend  (Prisma schema, migrations, seed, PrismaService, UserRepository, RefreshTokenRepository)
+├── docker/
+│   ├── backend.Dockerfile
+│   ├── frontend.Dockerfile
+│   ├── prisma.Dockerfile
+│   ├── prisma-entrypoint.sh
+│   └── nginx.conf
+├── docker-compose.yml
+└── .env.example
 ```
 
-You can use `npx nx list` to get a list of installed plugins. Then, run `npx nx list <plugin-name>` to learn about more specific capabilities of a particular plugin. Alternatively, [install Nx Console](https://nx.dev/getting-started/editor-setup?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects) to browse plugins and generators in your IDE.
+ESLint enforces `@nx/enforce-module-boundaries` so `scope:frontend` can only import `scope:shared` and cannot import `@my-org/database`, `@my-org/auth`, `@prisma/client`, `prisma`, `jsonwebtoken`, or `@nestjs/*`.
 
-[Learn more about Nx plugins &raquo;](https://nx.dev/concepts/nx-plugins?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects) | [Browse the plugin registry &raquo;](https://nx.dev/plugin-registry?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
+---
 
-## Set up CI!
+## 6. API Endpoints
 
-### Step 1
+Swagger UI: `http://localhost:3001/api/docs`
 
-To connect to Nx Cloud, run the following command:
+| Group | Method | Endpoint | Auth | Description |
+| --- | --- | --- | --- | --- |
+| Health | `GET` | `/api/health` | Public | Checks API & PostgreSQL connectivity (`200` / `503`) |
+| **Callback API** | `GET` | `/api/oauth/callback` | Public (OAuth redirect) | Steps 2–5: exchanges `code` for provider tokens & redirects to FE `/auth/callback#...` |
+| **Auth API** | `POST` | `/api/auth/oauth/login` | Public (OAuth tokens in body) | Steps 6–11: verifies OAuth tokens with provider, syncs user in DB, issues internal JWT pair |
+| **Auth API** | `POST` | `/api/auth/refresh` | Public (Refresh JWT in body) | Rotates internal Refresh Token & issues a new Access/Refresh JWT pair |
+| **Auth API** | `GET` | `/api/auth/me` | Bearer Access JWT + Active User | Returns authenticated user profile |
+| **Auth API** | `POST` | `/api/auth/logout` | Bearer Access JWT | Revokes internal refresh token(s) & logs `LOGOUT` audit event |
+| Users | `PATCH` | `/api/users/me` | Bearer Access JWT + Active User | Updates `displayName` / `avatarUrl` / `coverUrl` |
+| Users | `GET` | `/api/users` | Bearer Access JWT + `ADMIN` role | Lists all users (RBAC `403` guard) |
 
-```sh
-npx nx connect
+---
+
+## 7. Quick Start & Deployment
+
+### Prerequisites
+- Docker & Docker Compose (PostgreSQL on the host machine is **not** required)
+- A Google Cloud **OAuth 2.0 Client ID (Web application)** with Authorized redirect URI:
+  `http://localhost:3001/api/oauth/callback`
+
+### Setup
+1. Copy `.env.example` to `.env` and fill in `POSTGRES_PASSWORD`, `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`, `VITE_OAUTH_CLIENT_ID`, `JWT_ACCESS_SECRET`, and `JWT_REFRESH_SECRET`:
+   ```bash
+   cp .env.example .env
+   ```
+2. Start the entire stack with a single command:
+   ```bash
+   docker compose up -d --build
+   ```
+   - Frontend: `http://localhost:3000`
+   - Backend API: `http://localhost:3001/api`
+   - Swagger Docs: `http://localhost:3001/api/docs`
+   - Prisma migrations (`prisma migrate deploy`) execute automatically via `prisma-migrate` before `backend` starts.
+   - PostgreSQL runs strictly inside Docker's `db_network` (`internal: true`) — port `5432` is **not** exposed to host or external networks.
+
+### Standalone Prisma Docker Image (Toggleable & DB-Portable)
+```bash
+# Toggle Prisma Studio ON / OFF inside Docker (http://localhost:5555)
+npm run prisma:studio:up
+npm run prisma:studio:down
+
+# Run seed or manual migration via the Prisma image
+npm run prisma:seed
+npm run prisma:migrate
 ```
 
-Connecting to Nx Cloud ensures a [fast and scalable CI](https://nx.dev/ci/intro/why-nx-cloud?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects) pipeline. It includes features such as:
+### Useful Commands
+```bash
+# Workspace checks
+npm run build
+npm run lint
+npm run test
+npm run graph
 
-- [Remote caching](https://nx.dev/ci/features/remote-cache?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-- [Task distribution across multiple machines](https://nx.dev/ci/features/distribute-task-execution?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-- [Automated e2e test splitting](https://nx.dev/ci/features/split-e2e-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-- [Task flakiness detection and rerunning](https://nx.dev/ci/features/flaky-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
+# Regenerate local Prisma Client types after editing schema.prisma
+npm run db:generate
 
-### Step 2
-
-Use the following command to configure a CI workflow for your workspace:
-
-```sh
-npx nx g ci-workflow
+# Backup & restore PostgreSQL from Docker container
+mkdir -p backups
+docker compose exec -T postgres pg_dump -U postgres -d my_org_db --clean --if-exists > backups/backup.sql
+docker compose exec -T postgres psql -U postgres -d my_org_db < backups/backup.sql
 ```
-
-[Learn more about Nx on CI](https://nx.dev/ci/intro/ci-with-nx#ready-get-started-with-your-provider?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-
-## Install Nx Console
-
-Nx Console is an editor extension that enriches your developer experience. It lets you run tasks, generate code, and improves code autocompletion in your IDE. It is available for VSCode and IntelliJ.
-
-[Install Nx Console &raquo;](https://nx.dev/getting-started/editor-setup?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-
-## Useful links
-
-Learn more:
-
-- [Learn more about this workspace setup](https://nx.dev/getting-started/intro#learn-nx?utm_source=nx_project&amp;utm_medium=readme&amp;utm_campaign=nx_projects)
-- [Learn about Nx on CI](https://nx.dev/ci/intro/ci-with-nx?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-- [Releasing Packages with Nx release](https://nx.dev/features/manage-releases?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-- [What are Nx plugins?](https://nx.dev/concepts/nx-plugins?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-
-And join the Nx community:
-- [Discord](https://go.nx.dev/community)
-- [Follow us on X](https://twitter.com/nxdevtools) or [LinkedIn](https://www.linkedin.com/company/nrwl)
-- [Our Youtube channel](https://www.youtube.com/@nxdevtools)
-- [Our blog](https://nx.dev/blog?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)

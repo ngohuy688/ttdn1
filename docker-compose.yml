@@ -1,0 +1,143 @@
+x-prisma-base: &prisma-base
+  image: my-org-prisma:latest
+  build:
+    context: .
+    dockerfile: docker/prisma.Dockerfile
+  networks:
+    - db_network
+    - app_network
+  environment:
+    DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-my_org_db}?schema=public}
+    PRISMA_MIGRATE_MODE: ${PRISMA_MIGRATE_MODE:-deploy}
+    SKIP_MIGRATIONS: ${SKIP_MIGRATIONS:-false}
+    PRISMA_STUDIO_PORT: ${PRISMA_STUDIO_PORT:-5555}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-my_org_db}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - db_network
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-my_org_db}',
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  prisma-migrate:
+    <<: *prisma-base
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ['migrate']
+    restart: 'no'
+
+  prisma-studio:
+    <<: *prisma-base
+    profiles: ['prisma']
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ['studio']
+    ports:
+      - '127.0.0.1:${PRISMA_STUDIO_PORT:-5555}:5555'
+    restart: unless-stopped
+
+  prisma-seed:
+    <<: *prisma-base
+    profiles: ['prisma']
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ['seed']
+    restart: 'no'
+
+  backend:
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      prisma-migrate:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      BACKEND_PORT: 3001
+      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-my_org_db}?schema=public}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      OAUTH_PROVIDER: ${OAUTH_PROVIDER:-google}
+      OAUTH_CLIENT_ID: ${OAUTH_CLIENT_ID}
+      OAUTH_CLIENT_SECRET: ${OAUTH_CLIENT_SECRET}
+      OAUTH_REDIRECT_URI: ${OAUTH_REDIRECT_URI:-http://localhost:3001/api/oauth/callback}
+      OAUTH_TOKEN_URL: ${OAUTH_TOKEN_URL:-https://oauth2.googleapis.com/token}
+      OAUTH_USERINFO_URL: ${OAUTH_USERINFO_URL:-https://openidconnect.googleapis.com/v1/userinfo}
+      OAUTH_TOKENINFO_URL: ${OAUTH_TOKENINFO_URL:-https://oauth2.googleapis.com/tokeninfo}
+      OAUTH_ALLOWED_ISSUERS: ${OAUTH_ALLOWED_ISSUERS:-https://accounts.google.com,accounts.google.com}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?JWT_ACCESS_SECRET is required}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET is required}
+      JWT_ACCESS_EXPIRES_IN: ${JWT_ACCESS_EXPIRES_IN:-15m}
+      JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
+      JWT_ISSUER: ${JWT_ISSUER:-my-org-api}
+    ports:
+      - '${BACKEND_PORT:-3001}:3001'
+    networks:
+      - db_network
+      - app_network
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3001/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/frontend.Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:3001/api}
+        VITE_OAUTH_AUTH_URL: ${VITE_OAUTH_AUTH_URL:-https://accounts.google.com/o/oauth2/v2/auth}
+        VITE_OAUTH_CLIENT_ID: ${VITE_OAUTH_CLIENT_ID:-${OAUTH_CLIENT_ID}}
+        VITE_OAUTH_REDIRECT_URI: ${VITE_OAUTH_REDIRECT_URI:-${OAUTH_REDIRECT_URI:-http://localhost:3001/api/oauth/callback}}
+        VITE_OAUTH_SCOPE: ${VITE_OAUTH_SCOPE:-openid email profile}
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - '${FRONTEND_PORT:-3000}:80'
+    networks:
+      - app_network
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:80/healthz || exit 1']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+networks:
+  db_network:
+    driver: bridge
+    internal: true
+  app_network:
+    driver: bridge
+
+volumes:
+  postgres_data:

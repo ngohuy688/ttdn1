@@ -6,11 +6,14 @@ import { nxReadySignal } from '@nx/vite/plugins/nx-ready-signal.plugin';
 export default defineConfig(() => ({
   root: import.meta.dirname,
   cacheDir: '../../node_modules/.vite/apps/frontend',
-  server:{
+  server: {
     port: 4200,
     host: 'localhost',
+    headers: {
+      'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
+    },
   },
-  preview:{
+  preview: {
     port: 4300,
     host: 'localhost',
   },
@@ -18,10 +21,6 @@ export default defineConfig(() => ({
     tsconfigPaths: true,
   },
   plugins: [react(), nxReadySignal()],
-  // Uncomment this if you are using workers.
-  // worker: {
-  //  plugins: [],
-  // },
   build: {
     outDir: '../../dist/apps/frontend',
     emptyOutDir: true,
@@ -40,6 +39,6 @@ export default defineConfig(() => ({
     coverage: {
       reportsDirectory: '../../coverage/apps/frontend',
       provider: 'v8' as const,
-    }
+    },
   },
 }));

@@ -1,45 +1,51 @@
-// Uncomment this line to use CSS modules
-// import styles from './app.module.css';
-import NxWelcome from "./nx-welcome";
+import { Navigate, Outlet, Route, Routes } from 'react-router-dom';
+import { ProtectedRoute } from '../components/ProtectedRoute';
+import { StatusBanner } from '../components/StatusBanner';
+import { ToastContainer } from '../components/ToastContainer';
+import { Topbar } from '../components/Topbar';
+import { AuthProvider } from '../contexts/AuthContext';
+import { NotificationProvider } from '../contexts/NotificationContext';
+import { HomePage } from '../pages/HomePage';
+import { LoginPage } from '../pages/LoginPage';
+import { OAuthCallbackPage } from '../pages/OAuthCallbackPage';
+import { ProfilePage } from '../pages/ProfilePage';
 
-import { Route, Routes, Link } from 'react-router-dom';
-
-export function App() {
+function MainLayout() {
   return (
-    <div>
-      <NxWelcome title="frontend"/>
-    
-    {/* START: routes */}
-    {/* These routes and navigation have been generated for you */}
-    {/* Feel free to move and update them to fit your needs */}
-    <br/>
-    <hr/>
-    <br/>
-    <nav>
-      <ul>
-        <li><Link to="/">Home</Link></li>
-        <li><Link to="/page-2">Page 2</Link></li>
-      </ul>
-    </nav>
-    <Routes>
-      <Route
-        path="/"
-        element={
-          <div>This is the generated root route. <Link to="/page-2">Click here for page 2.</Link></div>
-        }
-      />
-      <Route
-        path="/page-2"
-        element={
-          <div><Link to="/">Click here to go back to root page.</Link></div>
-        }
-      />
-    </Routes>
-    {/* END: routes */}
+    <div className="app-shell">
+      <Topbar />
+      <StatusBanner />
+      <main className="app-main">
+        <Outlet />
+      </main>
     </div>
   );
 }
 
+export function App() {
+  return (
+    <NotificationProvider>
+      <AuthProvider>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/auth/callback" element={<OAuthCallbackPage />} />
+          <Route element={<MainLayout />}>
+            <Route path="/" element={<HomePage />} />
+            <Route
+              path="/profile"
+              element={
+                <ProtectedRoute>
+                  <ProfilePage />
+                </ProtectedRoute>
+              }
+            />
+          </Route>
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+        <ToastContainer />
+      </AuthProvider>
+    </NotificationProvider>
+  );
+}
+
 export default App;
-
-
