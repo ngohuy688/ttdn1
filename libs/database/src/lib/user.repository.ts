@@ -3,9 +3,8 @@ import type { User } from '@prisma/client';
 import type { UpdateProfilePayload } from '@my-org/shared-types';
 import { PrismaService } from './prisma.service';
 
-export interface OAuthUserSyncInput {
-  provider: string;
-  providerId: string;
+export interface FirebaseUserSyncInput {
+  firebaseUid: string;
   email: string;
   displayName?: string | null;
   avatarUrl?: string | null;
@@ -19,13 +18,8 @@ export class UserRepository {
     return this.prisma.user.findUnique({ where: { id } });
   }
 
-  findByProviderAccount(
-    provider: string,
-    providerId: string,
-  ): Promise<User | null> {
-    return this.prisma.user.findUnique({
-      where: { provider_providerId: { provider, providerId } },
-    });
+  findByFirebaseUid(firebaseUid: string): Promise<User | null> {
+    return this.prisma.user.findUnique({ where: { firebaseUid } });
   }
 
   findByEmail(email: string): Promise<User | null> {
@@ -36,32 +30,26 @@ export class UserRepository {
     return this.prisma.user.findMany({ orderBy: { createdAt: 'desc' } });
   }
 
-  async findOrCreateOAuthUser(
-    input: OAuthUserSyncInput,
+  async syncFromFirebase(
+    input: FirebaseUserSyncInput,
   ): Promise<{ user: User; isNewUser: boolean }> {
     const now = new Date();
     const normalizedEmail = input.email.trim().toLowerCase();
 
     return this.prisma.$transaction(async (tx) => {
-      const existingByProvider = await tx.user.findUnique({
-        where: {
-          provider_providerId: {
-            provider: input.provider,
-            providerId: input.providerId,
-          },
-        },
+      const existingByUid = await tx.user.findUnique({
+        where: { firebaseUid: input.firebaseUid },
       });
 
       const existing =
-        existingByProvider ??
+        existingByUid ??
         (await tx.user.findUnique({ where: { email: normalizedEmail } }));
 
       const user = existing
         ? await tx.user.update({
             where: { id: existing.id },
             data: {
-              provider: input.provider,
-              providerId: input.providerId,
+              firebaseUid: input.firebaseUid,
               email: normalizedEmail,
               displayName: existing.displayName ?? input.displayName ?? null,
               avatarUrl: existing.avatarUrl ?? input.avatarUrl ?? null,
@@ -70,8 +58,7 @@ export class UserRepository {
           })
         : await tx.user.create({
             data: {
-              provider: input.provider,
-              providerId: input.providerId,
+              firebaseUid: input.firebaseUid,
               email: normalizedEmail,
               displayName: input.displayName ?? null,
               avatarUrl: input.avatarUrl ?? null,

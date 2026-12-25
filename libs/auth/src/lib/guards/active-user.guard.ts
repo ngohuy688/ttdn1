@@ -14,15 +14,15 @@ export class ActiveUserGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
-    const userId = request.jwtUser?.sub;
+    const uid = request.firebaseUser?.uid;
 
-    if (!userId) {
+    if (!uid) {
       throw new UnauthorizedException('Missing authenticated user');
     }
 
-    const user = await this.userRepository.findById(userId);
+    const user = await this.userRepository.findByFirebaseUid(uid);
     if (!user) {
-      throw new UnauthorizedException('User account not found');
+      throw new UnauthorizedException('User profile not synchronized');
     }
     if (!user.isActive) {
       throw new ForbiddenException('Account is disabled');

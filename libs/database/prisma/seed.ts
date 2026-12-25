@@ -6,16 +6,14 @@ const prisma = new PrismaClient();
 async function main() {
   const seedUsers = [
     {
-      provider: 'google',
-      providerId: 'seed-admin-provider-001',
+      firebaseUid: 'seed-admin-firebase-uid-001',
       email: 'admin@example.com',
       displayName: 'Admin Demo',
       avatarUrl: 'https://ui-avatars.com/api/?name=Admin+Demo',
       role: UserRole.ADMIN,
     },
     {
-      provider: 'google',
-      providerId: 'seed-user-provider-001',
+      firebaseUid: 'seed-user-firebase-uid-001',
       email: 'user@example.com',
       displayName: 'User Demo',
       avatarUrl: 'https://ui-avatars.com/api/?name=User+Demo',
@@ -27,8 +25,7 @@ async function main() {
     await prisma.user.upsert({
       where: { email: data.email },
       update: {
-        provider: data.provider,
-        providerId: data.providerId,
+        firebaseUid: data.firebaseUid,
         displayName: data.displayName,
         avatarUrl: data.avatarUrl,
       },

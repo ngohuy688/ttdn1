@@ -1,12 +1,9 @@
+import type { User as FirebaseUser } from 'firebase/auth';
 import type {
   AuthLoginResponse,
-  AuthTokens,
   AuthUser,
-  OAuthExchangePayload,
-  RefreshTokenResponse,
   UpdateProfilePayload,
 } from '@my-org/shared-types';
-import { tokenStorage } from './token-storage';
 
 const API_URL =
   import.meta.env.VITE_API_URL?.trim() || 'http://localhost:3001/api';
@@ -22,99 +19,69 @@ export class ApiError extends Error {
 }
 
 export class ApiClient {
-  private refreshInFlight: Promise<AuthTokens> | null = null;
-
   constructor(private readonly baseUrl: string) {}
 
-  /**
-   * Step 6: Send OAuth access_token + id_token to BE Auth API
-   * and receive user profile + internal JWT Access & Refresh tokens.
-   */
-  oauthLogin(payload: OAuthExchangePayload): Promise<AuthLoginResponse> {
-    return this.send<AuthLoginResponse>('/auth/oauth/login', {
+  login(fbUser: FirebaseUser): Promise<AuthLoginResponse> {
+    return this.authorizedRequest<AuthLoginResponse>(fbUser, '/auth/login', {
       method: 'POST',
-      body: JSON.stringify(payload),
     });
   }
 
-  getMe(): Promise<AuthUser> {
-    return this.authorizedRequest<AuthUser>('/auth/me', { method: 'GET' });
+  getMe(fbUser: FirebaseUser): Promise<AuthUser> {
+    return this.authorizedRequest<AuthUser>(fbUser, '/auth/me', {
+      method: 'GET',
+    });
   }
 
-  updateProfile(payload: UpdateProfilePayload): Promise<AuthUser> {
-    return this.authorizedRequest<AuthUser>('/users/me', {
+  updateProfile(
+    fbUser: FirebaseUser,
+    payload: UpdateProfilePayload,
+  ): Promise<AuthUser> {
+    return this.authorizedRequest<AuthUser>(fbUser, '/users/me', {
       method: 'PATCH',
       body: JSON.stringify(payload),
     });
   }
 
-  logout(): Promise<{ message: string }> {
-    const stored = tokenStorage.getTokens();
+  logout(fbUser: FirebaseUser): Promise<{ message: string }> {
     return this.authorizedRequest<{ message: string }>(
+      fbUser,
       '/auth/logout',
       {
         method: 'POST',
         keepalive: true,
-        body: JSON.stringify(
-          stored?.refreshToken ? { refreshToken: stored.refreshToken } : {},
-        ),
       },
       false,
     );
   }
 
   private async authorizedRequest<T>(
+    fbUser: FirebaseUser,
     path: string,
     options: RequestInit,
     retryOnUnauthorized = true,
   ): Promise<T> {
-    const tokens = tokenStorage.getTokens();
-    if (!tokens) {
-      throw new ApiError(401, 'Not authenticated');
-    }
+    const idToken = await fbUser.getIdToken(false);
 
     try {
-      return await this.send<T>(path, options, tokens.accessToken);
+      return await this.send<T>(path, options, idToken);
     } catch (error) {
       if (
         error instanceof ApiError &&
         error.status === 401 &&
-        retryOnUnauthorized &&
-        tokens.refreshToken
+        retryOnUnauthorized
       ) {
-        const refreshed = await this.refreshAccessToken(tokens.refreshToken);
-        return this.send<T>(path, options, refreshed.accessToken);
+        const refreshedToken = await fbUser.getIdToken(true);
+        return this.send<T>(path, options, refreshedToken);
       }
       throw error;
     }
   }
 
-  private refreshAccessToken(refreshToken: string): Promise<AuthTokens> {
-    if (!this.refreshInFlight) {
-      this.refreshInFlight = this.send<RefreshTokenResponse>('/auth/refresh', {
-        method: 'POST',
-        body: JSON.stringify({ refreshToken }),
-      })
-        .then((res) => {
-          tokenStorage.setTokens(res.tokens);
-          return res.tokens;
-        })
-        .catch((err) => {
-          tokenStorage.clear();
-          throw err;
-        })
-        .finally(() => {
-          this.refreshInFlight = null;
-        });
-    }
-
-    return this.refreshInFlight;
-  }
-
   private async send<T>(
     path: string,
     options: RequestInit,
-    accessToken?: string,
+    idToken?: string,
   ): Promise<T> {
     let response: Response;
     try {
@@ -122,7 +89,7 @@ export class ApiClient {
         ...options,
         headers: {
           ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
         },
       });
     } catch {

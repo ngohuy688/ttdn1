@@ -14,8 +14,7 @@ describe('UsersService', () => {
     const repo = {
       updateProfile: vi.fn().mockResolvedValue({
         id: 'usr_1',
-        provider: 'google',
-        providerId: 'google_sub_1',
+        firebaseUid: 'fb_uid_1',
         email: 'demo@example.com',
         displayName: 'Updated Name',
         avatarUrl: null,

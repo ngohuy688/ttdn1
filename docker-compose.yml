@@ -77,19 +77,9 @@ services:
       BACKEND_PORT: 3001
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-my_org_db}?schema=public}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
-      OAUTH_PROVIDER: ${OAUTH_PROVIDER:-google}
-      OAUTH_CLIENT_ID: ${OAUTH_CLIENT_ID}
-      OAUTH_CLIENT_SECRET: ${OAUTH_CLIENT_SECRET}
-      OAUTH_REDIRECT_URI: ${OAUTH_REDIRECT_URI:-http://localhost:3001/api/oauth/callback}
-      OAUTH_TOKEN_URL: ${OAUTH_TOKEN_URL:-https://oauth2.googleapis.com/token}
-      OAUTH_USERINFO_URL: ${OAUTH_USERINFO_URL:-https://openidconnect.googleapis.com/v1/userinfo}
-      OAUTH_TOKENINFO_URL: ${OAUTH_TOKENINFO_URL:-https://oauth2.googleapis.com/tokeninfo}
-      OAUTH_ALLOWED_ISSUERS: ${OAUTH_ALLOWED_ISSUERS:-https://accounts.google.com,accounts.google.com}
-      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?JWT_ACCESS_SECRET is required}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET is required}
-      JWT_ACCESS_EXPIRES_IN: ${JWT_ACCESS_EXPIRES_IN:-15m}
-      JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
-      JWT_ISSUER: ${JWT_ISSUER:-my-org-api}
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:?FIREBASE_PROJECT_ID is required}
+      FIREBASE_CLIENT_EMAIL: ${FIREBASE_CLIENT_EMAIL:?FIREBASE_CLIENT_EMAIL is required}
+      FIREBASE_PRIVATE_KEY: ${FIREBASE_PRIVATE_KEY:?FIREBASE_PRIVATE_KEY is required}
     ports:
       - '${BACKEND_PORT:-3001}:3001'
     networks:
@@ -114,10 +104,10 @@ services:
       dockerfile: docker/frontend.Dockerfile
       args:
         VITE_API_URL: ${VITE_API_URL:-http://localhost:3001/api}
-        VITE_OAUTH_AUTH_URL: ${VITE_OAUTH_AUTH_URL:-https://accounts.google.com/o/oauth2/v2/auth}
-        VITE_OAUTH_CLIENT_ID: ${VITE_OAUTH_CLIENT_ID:-${OAUTH_CLIENT_ID}}
-        VITE_OAUTH_REDIRECT_URI: ${VITE_OAUTH_REDIRECT_URI:-${OAUTH_REDIRECT_URI:-http://localhost:3001/api/oauth/callback}}
-        VITE_OAUTH_SCOPE: ${VITE_OAUTH_SCOPE:-openid email profile}
+        VITE_FIREBASE_API_KEY: ${VITE_FIREBASE_API_KEY}
+        VITE_FIREBASE_AUTH_DOMAIN: ${VITE_FIREBASE_AUTH_DOMAIN}
+        VITE_FIREBASE_PROJECT_ID: ${VITE_FIREBASE_PROJECT_ID}
+        VITE_FIREBASE_APP_ID: ${VITE_FIREBASE_APP_ID}
     restart: unless-stopped
     depends_on:
       backend:

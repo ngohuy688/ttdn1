@@ -11,7 +11,7 @@ import {
 import {
   ActiveUserGuard,
   CurrentUser,
-  JwtAuthGuard,
+  FirebaseAuthGuard,
   Roles,
   RolesGuard,
 } from '@my-org/auth';
@@ -28,7 +28,7 @@ export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
   @Patch('me')
-  @UseGuards(JwtAuthGuard, ActiveUserGuard)
+  @UseGuards(FirebaseAuthGuard, ActiveUserGuard)
   @ApiOperation({ summary: 'Update current user profile' })
   @ApiOkResponse({ type: UserResponseDto })
   @ApiBadRequestResponse({ description: 'Invalid input payload' })
@@ -42,7 +42,7 @@ export class UsersController {
   }
 
   @Get()
-  @UseGuards(JwtAuthGuard, ActiveUserGuard, RolesGuard)
+  @UseGuards(FirebaseAuthGuard, ActiveUserGuard, RolesGuard)
   @Roles('ADMIN')
   @ApiOperation({ summary: 'List all users (ADMIN only)' })
   @ApiOkResponse({ type: [UserResponseDto] })

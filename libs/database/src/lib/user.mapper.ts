@@ -4,8 +4,7 @@ import type { AuthUser } from '@my-org/shared-types';
 export function toAuthUser(user: User): AuthUser {
   return {
     id: user.id,
-    provider: user.provider,
-    providerId: user.providerId,
+    firebaseUid: user.firebaseUid,
     email: user.email,
     displayName: user.displayName,
     avatarUrl: user.avatarUrl,

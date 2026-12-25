@@ -1,5 +1,4 @@
 import {
-  Body,
   Controller,
   Get,
   HttpCode,
@@ -15,62 +14,42 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
+import type { DecodedIdToken } from 'firebase-admin/auth';
 import {
   ActiveUserGuard,
   CurrentUser,
-  JwtAuthGuard,
-  JwtUser,
-  type AccessTokenPayload,
+  FirebaseAuthGuard,
+  FirebaseUser,
 } from '@my-org/auth';
 import type { DbUser } from '@my-org/database';
-import type {
-  AuthLoginResponse,
-  AuthUser,
-  RefreshTokenResponse,
-} from '@my-org/shared-types';
+import type { AuthLoginResponse, AuthUser } from '@my-org/shared-types';
 import {
   AuthLoginResponseDto,
-  RefreshTokenResponseDto,
   UserResponseDto,
 } from '../users/dto/user-response.dto';
 import { AuthService } from './auth.service';
-import { LogoutDto, OAuthLoginDto, RefreshTokenDto } from './dto/auth.dto';
 
-/**
- * Auth API (Steps 6-11 + token refresh + profile + logout):
- * Validates third-party OAuth tokens, syncs user with DB, and issues internal JWT tokens.
- */
 @ApiTags('Auth')
+@ApiBearerAuth()
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
-  @Post('oauth/login')
+  @Post('login')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary:
-      'Verify OAuth access_token & id_token, sync user in DB, and issue internal JWT pair',
-  })
+  @UseGuards(FirebaseAuthGuard)
+  @ApiOperation({ summary: 'Verify Firebase ID token and sync user to DB' })
   @ApiOkResponse({ type: AuthLoginResponseDto })
-  @ApiUnauthorizedResponse({ description: 'Invalid or expired OAuth tokens' })
+  @ApiUnauthorizedResponse({ description: 'Missing, expired, or invalid token' })
   @ApiForbiddenResponse({ description: 'Account is disabled' })
-  loginWithOAuth(@Body() dto: OAuthLoginDto): Promise<AuthLoginResponse> {
-    return this.authService.loginWithOAuth(dto);
-  }
-
-  @Post('refresh')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Rotate refresh token and issue a fresh JWT pair' })
-  @ApiOkResponse({ type: RefreshTokenResponseDto })
-  @ApiUnauthorizedResponse({ description: 'Invalid, expired, or revoked refresh token' })
-  @ApiForbiddenResponse({ description: 'Account is disabled' })
-  refresh(@Body() dto: RefreshTokenDto): Promise<RefreshTokenResponse> {
-    return this.authService.refresh(dto.refreshToken);
+  login(
+    @FirebaseUser() firebaseUser: DecodedIdToken,
+  ): Promise<AuthLoginResponse> {
+    return this.authService.login(firebaseUser);
   }
 
   @Get('me')
-  @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, ActiveUserGuard)
+  @UseGuards(FirebaseAuthGuard, ActiveUserGuard)
   @ApiOperation({ summary: 'Get current authenticated user profile' })
   @ApiOkResponse({ type: UserResponseDto })
   @ApiUnauthorizedResponse({ description: 'Unauthorized' })
@@ -81,15 +60,13 @@ export class AuthController {
 
   @Post('logout')
   @HttpCode(HttpStatus.OK)
-  @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard)
-  @ApiOperation({ summary: 'Revoke internal refresh token(s) and log out' })
+  @UseGuards(FirebaseAuthGuard)
+  @ApiOperation({ summary: 'Revoke Firebase refresh tokens for current user' })
   @ApiOkResponse({ description: 'Logged out successfully' })
   @ApiUnauthorizedResponse({ description: 'Unauthorized' })
   logout(
-    @JwtUser() jwtUser: AccessTokenPayload,
-    @Body() dto: LogoutDto,
+    @FirebaseUser() firebaseUser: DecodedIdToken,
   ): Promise<{ message: string }> {
-    return this.authService.logout(jwtUser.sub, dto?.refreshToken);
+    return this.authService.logout(firebaseUser.uid);
   }
 }

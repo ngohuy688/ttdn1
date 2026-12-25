@@ -1,8 +1,8 @@
 import type { Request } from 'express';
+import type { DecodedIdToken } from 'firebase-admin/auth';
 import type { DbUser } from '@my-org/database';
-import type { AccessTokenPayload } from '../jwt-token.service';
 
 export interface AuthenticatedRequest extends Request {
-  jwtUser?: AccessTokenPayload;
+  firebaseUser?: DecodedIdToken;
   dbUser?: DbUser;
 }

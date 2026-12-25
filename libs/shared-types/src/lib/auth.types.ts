@@ -2,8 +2,7 @@ export type UserRole = 'USER' | 'ADMIN';
 
 export interface AuthUser {
   id: string;
-  provider: string;
-  providerId: string;
+  firebaseUid: string;
   email: string;
   displayName: string | null;
   avatarUrl: string | null;
@@ -15,30 +14,9 @@ export interface AuthUser {
   updatedAt: string;
 }
 
-export interface AuthTokens {
-  accessToken: string;
-  refreshToken: string;
-  tokenType: 'Bearer';
-  expiresIn: number;
-}
-
-export interface OAuthExchangePayload {
-  accessToken: string;
-  idToken: string;
-}
-
 export interface AuthLoginResponse {
   user: AuthUser;
   isNewUser: boolean;
-  tokens: AuthTokens;
-}
-
-export interface RefreshTokenPayload {
-  refreshToken: string;
-}
-
-export interface RefreshTokenResponse {
-  tokens: AuthTokens;
 }
 
 export interface UpdateProfilePayload {

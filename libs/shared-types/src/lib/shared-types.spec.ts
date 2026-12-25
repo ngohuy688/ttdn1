@@ -1,11 +1,14 @@
-import type { AuthLoginResponse, AuthUser, UpdateProfilePayload } from './auth.types';
+import type {
+  AuthLoginResponse,
+  AuthUser,
+  UpdateProfilePayload,
+} from './auth.types';
 
 describe('shared-types', () => {
-  it('supports OAuth user, token pair, and UpdateProfilePayload contracts', () => {
+  it('supports Firebase AuthUser, AuthLoginResponse, and UpdateProfilePayload contracts', () => {
     const user: AuthUser = {
       id: 'usr_1',
-      provider: 'google',
-      providerId: 'google_sub_123',
+      firebaseUid: 'firebase_uid_123',
       email: 'demo@example.com',
       displayName: 'Demo User',
       avatarUrl: null,
@@ -19,17 +22,10 @@ describe('shared-types', () => {
     const loginRes: AuthLoginResponse = {
       user,
       isNewUser: true,
-      tokens: {
-        accessToken: 'jwt.access.token',
-        refreshToken: 'jwt.refresh.token',
-        tokenType: 'Bearer',
-        expiresIn: 900,
-      },
     };
     const patch: UpdateProfilePayload = { displayName: 'Updated' };
 
-    expect(loginRes.user.provider).toBe('google');
-    expect(loginRes.tokens.tokenType).toBe('Bearer');
+    expect(loginRes.user.firebaseUid).toBe('firebase_uid_123');
     expect(patch.displayName).toBe('Updated');
   });
 });

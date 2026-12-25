@@ -1,137 +1,56 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
-  UnauthorizedException,
 } from '@nestjs/common';
-import { JwtTokenService, OAuthProviderService } from '@my-org/auth';
-import {
-  RefreshTokenRepository,
-  toAuthUser,
-  UserRepository,
-} from '@my-org/database';
-import type {
-  AuthLoginResponse,
-  AuthUser,
-  OAuthExchangePayload,
-  RefreshTokenResponse,
-} from '@my-org/shared-types';
+import type { DecodedIdToken } from 'firebase-admin/auth';
+import { FirebaseAdminService } from '@my-org/auth';
+import { toAuthUser, UserRepository } from '@my-org/database';
+import type { AuthLoginResponse, AuthUser } from '@my-org/shared-types';
 
 @Injectable()
 export class AuthService {
   constructor(
     private readonly userRepository: UserRepository,
-    private readonly refreshTokenRepository: RefreshTokenRepository,
-    private readonly oauthProvider: OAuthProviderService,
-    private readonly jwtTokens: JwtTokenService,
+    private readonly firebaseAdmin: FirebaseAdminService,
   ) {}
 
-  /**
-   * Steps 7, 8, 9, 10, 11:
-   * Validate OAuth tokens with provider, find/create user in DB, and issue internal JWT pair.
-   */
-  async loginWithOAuth(
-    payload: OAuthExchangePayload,
-  ): Promise<AuthLoginResponse> {
-    // Steps 7 & 8: Verify access_token + id_token at OAuth Server & retrieve profile
-    const profile = await this.oauthProvider.verifyTokensAndFetchUserInfo(
-      payload.accessToken,
-      payload.idToken,
-    );
+  async login(firebaseUser: DecodedIdToken): Promise<AuthLoginResponse> {
+    const email = firebaseUser.email?.trim().toLowerCase();
+    if (!email) {
+      throw new BadRequestException('Google account must include an email');
+    }
 
     const existing =
-      (await this.userRepository.findByProviderAccount(
-        profile.provider,
-        profile.providerId,
-      )) ?? (await this.userRepository.findByEmail(profile.email.toLowerCase()));
+      (await this.userRepository.findByFirebaseUid(firebaseUser.uid)) ??
+      (await this.userRepository.findByEmail(email));
 
     if (existing && !existing.isActive) {
       throw new ForbiddenException('Account is disabled');
     }
 
-    // Steps 9 & 10: Find or create user in PostgreSQL & get user details
-    const { user, isNewUser } =
-      await this.userRepository.findOrCreateOAuthUser(profile);
-
-    // Step 11: Issue internal JWT Access Token + Refresh Token
-    const issued = this.jwtTokens.issueTokenPair({
-      id: user.id,
-      email: user.email,
-      role: user.role,
+    const { user, isNewUser } = await this.userRepository.syncFromFirebase({
+      firebaseUid: firebaseUser.uid,
+      email,
+      displayName:
+        typeof firebaseUser.name === 'string' ? firebaseUser.name : null,
+      avatarUrl:
+        typeof firebaseUser.picture === 'string' ? firebaseUser.picture : null,
     });
 
-    await this.refreshTokenRepository.create({
-      userId: user.id,
-      tokenHash: issued.refreshTokenHash,
-      expiresAt: issued.refreshExpiresAt,
-    });
-
-    return {
-      user: toAuthUser(user),
-      isNewUser,
-      tokens: issued.tokens,
-    };
-  }
-
-  async refresh(refreshToken: string): Promise<RefreshTokenResponse> {
-    const verified = this.jwtTokens.verifyRefreshToken(refreshToken);
-    const tokenHash = this.jwtTokens.hashToken(refreshToken);
-    const stored = await this.refreshTokenRepository.findByHash(tokenHash);
-
-    if (!stored || stored.userId !== verified.sub) {
-      throw new UnauthorizedException('Invalid refresh token');
-    }
-
-    // Reuse detection: if a revoked token is replayed, invalidate all sessions for the user
-    if (stored.revokedAt) {
-      await this.refreshTokenRepository.revokeAllForUser(stored.userId);
-      throw new UnauthorizedException('Refresh token has been revoked');
-    }
-
-    if (stored.expiresAt.getTime() <= Date.now()) {
-      await this.refreshTokenRepository.revokeByHash(tokenHash);
-      throw new UnauthorizedException('Refresh token expired');
-    }
-
-    const user = await this.userRepository.findById(stored.userId);
-    if (!user) {
-      throw new UnauthorizedException('User account not found');
-    }
-    if (!user.isActive) {
-      await this.refreshTokenRepository.revokeAllForUser(user.id);
-      throw new ForbiddenException('Account is disabled');
-    }
-
-    const issued = this.jwtTokens.issueTokenPair({
-      id: user.id,
-      email: user.email,
-      role: user.role,
-    });
-
-    await this.refreshTokenRepository.rotateToken(tokenHash, {
-      userId: user.id,
-      tokenHash: issued.refreshTokenHash,
-      expiresAt: issued.refreshExpiresAt,
-    });
-
-    return { tokens: issued.tokens };
+    return { user: toAuthUser(user), isNewUser };
   }
 
   getProfile(user: Parameters<typeof toAuthUser>[0]): AuthUser {
     return toAuthUser(user);
   }
 
-  async logout(
-    userId: string,
-    refreshToken?: string,
-  ): Promise<{ message: string }> {
-    if (refreshToken) {
-      const hash = this.jwtTokens.hashToken(refreshToken);
-      await this.refreshTokenRepository.revokeByHash(hash);
-    } else {
-      await this.refreshTokenRepository.revokeAllForUser(userId);
+  async logout(uid: string): Promise<{ message: string }> {
+    await this.firebaseAdmin.revokeRefreshTokens(uid);
+    const existing = await this.userRepository.findByFirebaseUid(uid);
+    if (existing) {
+      await this.userRepository.logAction(existing.id, 'LOGOUT');
     }
-
-    await this.userRepository.logAction(userId, 'LOGOUT');
     return { message: 'Logged out successfully' };
   }
 }

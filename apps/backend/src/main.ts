@@ -46,9 +46,7 @@ async function bootstrap() {
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle('MyOrg API')
-    .setDescription(
-      'Fullstack Monorepo API with OAuth 2.0 / OIDC + Internal JWT & Prisma',
-    )
+    .setDescription('Fullstack Monorepo API with Firebase Auth & Prisma')
     .setVersion('1.0')
     .addBearerAuth()
     .build();

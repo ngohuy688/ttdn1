@@ -28,7 +28,7 @@ const eslintConfig = [
                 '@nestjs/*',
                 '@prisma/client',
                 'prisma',
-                'jsonwebtoken',
+                'firebase-admin',
               ],
             },
             {

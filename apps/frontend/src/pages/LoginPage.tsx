@@ -1,66 +1,66 @@
-import { useEffect, useState } from 'react';
-import { Link, Navigate, useLocation } from 'react-router-dom';
+import { useState } from 'react';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { useNotification } from '../contexts/NotificationContext';
+import { ApiError } from '../services/api';
 
 interface LocationState {
   from?: { pathname?: string };
-  error?: string;
 }
 
-function formatOAuthError(code: string | null): string | null {
-  if (!code) return null;
+function formatSignInError(err: unknown): string {
+  if (err instanceof ApiError) {
+    if (err.status === 0) return 'Cannot reach backend server.';
+    if (err.status === 403) return 'This account is disabled.';
+    return 'Sign-in failed. Please try again.';
+  }
+
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code: unknown }).code)
+      : '';
+
   switch (code) {
-    case 'access_denied':
-      return 'Sign-in was cancelled.';
-    case 'invalid_state':
-      return 'Sign-in session expired. Please try again.';
-    case 'account_disabled':
-      return 'This account is disabled.';
-    case 'server_unreachable':
-      return 'Cannot reach backend server.';
-    case 'missing_code':
-    case 'missing_tokens':
-    case 'code_exchange_failed':
-    case 'auth_failed':
-      return 'Sign-in failed. Please try again.';
+    case 'auth/unauthorized-domain':
+      return 'Please open this app at http://localhost:3000.';
+    case 'auth/popup-blocked':
+      return 'Popup was blocked. Allow popups and try again.';
+    case 'auth/network-request-failed':
+      return 'Network error. Please check your connection.';
     default:
-      return `Sign-in failed (${code}).`;
+      return 'Sign-in failed. Please try again.';
   }
 }
 
 export function LoginPage() {
-  const { isAuthenticated, loading, startOAuthLogin } = useAuth();
+  const { isAuthenticated, loading, signInWithGoogle } = useAuth();
+  const { notifySuccess } = useNotification();
   const location = useLocation();
+  const navigate = useNavigate();
   const state = location.state as LocationState | null;
   const redirectPath =
     state?.from?.pathname === '/profile' ? '/profile' : '/';
 
-  const queryError = new URLSearchParams(location.search).get('error');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(() =>
-    formatOAuthError(state?.error ?? queryError),
-  );
-
-  useEffect(() => {
-    if (location.search) {
-      window.history.replaceState(null, '', location.pathname);
-    }
-  }, [location.pathname, location.search]);
+  const [error, setError] = useState<string | null>(null);
 
   if (!loading && isAuthenticated) {
     return <Navigate to={redirectPath} replace />;
   }
 
-  function handleGoogleLogin() {
+  async function handleGoogleLogin() {
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
-      startOAuthLogin(redirectPath);
+      const signedIn = await signInWithGoogle();
+      if (signedIn) {
+        notifySuccess('Signed in.');
+        navigate(redirectPath, { replace: true });
+      }
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Sign-in failed. Please try again.',
-      );
+      setError(formatSignInError(err));
+    } finally {
       setBusy(false);
     }
   }
@@ -110,7 +110,7 @@ export function LoginPage() {
               d="M12 4.76c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.61l3.99 3.1c.95-2.84 3.6-4.95 6.72-4.95z"
             />
           </svg>
-          {busy ? 'Redirecting...' : 'Continue with Google'}
+          {busy ? 'Signing in...' : 'Continue with Google'}
         </button>
       </div>
     </main>
